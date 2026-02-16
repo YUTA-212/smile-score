@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smile Score</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      min-height: 100vh;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 24px;
+      padding: 40px 32px;
+      max-width: 440px;
+      width: 100%;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+      text-align: center;
+    }
+
+    h1 {
+      font-size: 28px;
+      color: #333;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      color: #888;
+      font-size: 14px;
+      margin-bottom: 28px;
+    }
+
+    /* Upload area */
+    .upload-area {
+      border: 2px dashed #ccc;
+      border-radius: 16px;
+      padding: 40px 20px;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 16px;
+    }
+
+    .upload-area:hover,
+    .upload-area.dragover {
+      border-color: #764ba2;
+      background: #f8f4ff;
+    }
+
+    .upload-area .icon {
+      font-size: 48px;
+      margin-bottom: 12px;
+    }
+
+    .upload-area p {
+      color: #666;
+      font-size: 15px;
+    }
+
+    .upload-area small {
+      color: #aaa;
+      font-size: 12px;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    .btn {
+      flex: 1;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 12px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s, box-shadow 0.2s;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(118, 75, 162, 0.4);
+    }
+
+    .btn-secondary {
+      background: #f0f0f0;
+      color: #555;
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* Preview */
+    .preview-container {
+      display: none;
+      margin-bottom: 20px;
+    }
+
+    .preview-container img {
+      max-width: 100%;
+      max-height: 280px;
+      border-radius: 16px;
+      object-fit: cover;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+    }
+
+    /* Analyzing animation */
+    .analyzing {
+      display: none;
+      margin: 30px 0;
+    }
+
+    .analyzing .spinner {
+      width: 48px;
+      height: 48px;
+      border: 4px solid #eee;
+      border-top-color: #764ba2;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 16px;
+    }
+
+    .analyzing p {
+      color: #666;
+      font-size: 15px;
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 0.5; }
+      50% { opacity: 1; }
+    }
+
+    /* Result */
+    .result {
+      display: none;
+      margin-top: 10px;
+    }
+
+    .score-ring {
+      position: relative;
+      width: 160px;
+      height: 160px;
+      margin: 0 auto 20px;
+    }
+
+    .score-ring svg {
+      transform: rotate(-90deg);
+    }
+
+    .score-ring .bg {
+      fill: none;
+      stroke: #eee;
+      stroke-width: 10;
+    }
+
+    .score-ring .progress {
+      fill: none;
+      stroke-width: 10;
+      stroke-linecap: round;
+      stroke-dasharray: 440;
+      stroke-dashoffset: 440;
+      transition: stroke-dashoffset 1.5s ease-out, stroke 0.5s;
+    }
+
+    .score-number {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 42px;
+      font-weight: 800;
+      color: #333;
+    }
+
+    .score-label {
+      font-size: 13px;
+      color: #999;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 16px;
+    }
+
+    .reaction-emoji {
+      font-size: 48px;
+      margin-bottom: 12px;
+      animation: bounceIn 0.6s ease-out;
+    }
+
+    .reaction-text {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      animation: fadeUp 0.5s ease-out 0.3s both;
+    }
+
+    .reaction-sub {
+      font-size: 14px;
+      color: #888;
+      margin-bottom: 24px;
+      animation: fadeUp 0.5s ease-out 0.5s both;
+    }
+
+    @keyframes bounceIn {
+      0% { transform: scale(0); opacity: 0; }
+      60% { transform: scale(1.2); }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    @keyframes fadeUp {
+      from { transform: translateY(10px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    /* Score color classes */
+    .score-low .progress { stroke: #ff6b6b; }
+    .score-low .score-number { color: #ff6b6b; }
+    .score-low .reaction-text { color: #ff6b6b; }
+
+    .score-mid .progress { stroke: #ffa502; }
+    .score-mid .score-number { color: #ffa502; }
+    .score-mid .reaction-text { color: #ffa502; }
+
+    .score-high .progress { stroke: #2ed573; }
+    .score-high .score-number { color: #2ed573; }
+    .score-high .reaction-text { color: #2ed573; }
+
+    .score-perfect .progress { stroke: #ff6348; }
+    .score-perfect .score-number {
+      color: transparent;
+      background: linear-gradient(135deg, #ff6348, #ffa502, #ff6348);
+      -webkit-background-clip: text;
+      background-clip: text;
+    }
+    .score-perfect .reaction-text {
+      color: transparent;
+      background: linear-gradient(135deg, #ff6348, #ffa502);
+      -webkit-background-clip: text;
+      background-clip: text;
+    }
+
+    .btn-try-again {
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      color: #fff;
+      padding: 14px 32px;
+      border: none;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(118, 75, 162, 0.4);
+      transition: transform 0.1s;
+    }
+
+    .btn-try-again:active {
+      transform: scale(0.97);
+    }
+
+    /* Hidden file input */
+    #fileInput { display: none; }
+
+    /* Camera view */
+    .camera-container {
+      display: none;
+      margin-bottom: 20px;
+    }
+
+    .camera-container video {
+      width: 100%;
+      max-height: 280px;
+      border-radius: 16px;
+      object-fit: cover;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+      background: #000;
+    }
+
+    .camera-controls {
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+      justify-content: center;
+    }
+
+    .btn-capture {
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      border: 4px solid #764ba2;
+      background: #fff;
+      cursor: pointer;
+      position: relative;
+      transition: transform 0.1s;
+    }
+
+    .btn-capture:active {
+      transform: scale(0.93);
+    }
+
+    .btn-capture::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+    }
+
+    .btn-cancel-camera {
+      padding: 10px 20px;
+      border: 2px solid #ccc;
+      border-radius: 12px;
+      background: #fff;
+      color: #666;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      align-self: center;
+    }
+
+    /* Confetti canvas */
+    #confetti {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 999;
+    }
+
+    @media (max-width: 480px) {
+      .card { padding: 28px 20px; }
+      h1 { font-size: 24px; }
+      .score-ring { width: 130px; height: 130px; }
+      .score-number { font-size: 34px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="confetti"></canvas>
+
+  <div class="card">
+    <h1>Smile Score</h1>
+    <p class="subtitle">Upload your photo and see how your smile rates!</p>
+
+    <!-- Upload section -->
+    <div id="uploadSection">
+      <div class="upload-area" id="dropZone">
+        <div class="icon">📸</div>
+        <p>Drop your photo here</p>
+        <small>or click to browse</small>
+      </div>
+      <input type="file" id="fileInput" accept="image/*">
+
+      <div class="btn-row">
+        <button class="btn btn-secondary" id="btnBrowse">Browse Files</button>
+        <button class="btn btn-primary" id="btnCamera">Use Camera</button>
+      </div>
+
+    </div>
+
+    <!-- Camera section -->
+    <div class="camera-container" id="cameraSection">
+      <video id="cameraVideo" autoplay playsinline muted></video>
+      <div class="camera-controls">
+        <button class="btn-cancel-camera" id="btnCancelCamera">Cancel</button>
+        <button class="btn-capture" id="btnCapture" title="Take Photo"></button>
+      </div>
+    </div>
+    <canvas id="captureCanvas" style="display:none;"></canvas>
+
+    <!-- Preview section -->
+    <div class="preview-container" id="previewSection">
+      <img id="previewImg" alt="Your photo">
+    </div>
+
+    <!-- Analyze button (shown after image is selected) -->
+    <button class="btn btn-primary" id="btnAnalyze" style="display:none; width:100%; margin-bottom: 20px;">
+      Analyze My Smile
+    </button>
+
+    <!-- Analyzing spinner -->
+    <div class="analyzing" id="analyzingSection">
+      <div class="spinner"></div>
+      <p>Analyzing your smile...</p>
+    </div>
+
+    <!-- Result section -->
+    <div class="result" id="resultSection">
+      <div class="score-ring" id="scoreRing">
+        <svg width="160" height="160" viewBox="0 0 160 160">
+          <circle class="bg" cx="80" cy="80" r="70"></circle>
+          <circle class="progress" id="scoreProgress" cx="80" cy="80" r="70"></circle>
+        </svg>
+        <div class="score-number" id="scoreNumber">0</div>
+      </div>
+      <div class="score-label">Smile Score</div>
+      <div class="reaction-emoji" id="reactionEmoji"></div>
+      <div class="reaction-text" id="reactionText"></div>
+      <div class="reaction-sub" id="reactionSub"></div>
+      <button class="btn-try-again" id="btnTryAgain">Try Again</button>
+    </div>
+  </div>
+
+  <script>
+    // ========================================
+    // SCORING FUNCTION
+    // Replace this with a real API call later
+    // (e.g., Claude Vision API)
+    // ========================================
+    async function getSmileScore(imageDataUrl) {
+      // --- MOCK IMPLEMENTATION ---
+      // Simulate network delay
+      await new Promise(resolve => setTimeout(resolve, 1500 + Math.random() * 1000));
+
+      // Generate a random score with slight bias toward higher scores for fun
+      const raw = Math.random();
+      let score;
+      if (raw < 0.1) score = Math.floor(Math.random() * 40);          // 10% chance: 0-39
+      else if (raw < 0.3) score = 40 + Math.floor(Math.random() * 30); // 20% chance: 40-69
+      else if (raw < 0.7) score = 70 + Math.floor(Math.random() * 20); // 40% chance: 70-89
+      else score = 90 + Math.floor(Math.random() * 11);                // 30% chance: 90-100
+
+      return score;
+
+      // --- FUTURE: CLAUDE VISION API ---
+      // const response = await fetch('https://api.anthropic.com/v1/messages', {
+      //   method: 'POST',
+      //   headers: {
+      //     'Content-Type': 'application/json',
+      //     'x-api-key': YOUR_API_KEY,
+      //     'anthropic-version': '2023-06-01'
+      //   },
+      //   body: JSON.stringify({
+      //     model: 'claude-sonnet-4-20250514',
+      //     max_tokens: 256,
+      //     messages: [{
+      //       role: 'user',
+      //       content: [
+      //         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageDataUrl.split(',')[1] } },
+      //         { type: 'text', text: 'Rate this person\'s smile/expression on a scale of 0-100. Respond with ONLY a number.' }
+      //       ]
+      //     }]
+      //   })
+      // });
+      // const data = await response.json();
+      // return parseInt(data.content[0].text.trim(), 10);
+    }
+
+    // ========================================
+    // REACTIONS CONFIG
+    // ========================================
+    const reactions = {
+      low: {  // 0-39
+        emojis: ['💪', '😊', '🌟', '🤗'],
+        texts: [
+          "Keep smiling!",
+          "Every smile counts!",
+          "You've got this!",
+          "Practice makes perfect!"
+        ],
+        subs: [
+          "A smile is always beautiful, no matter the score!",
+          "The best smile is the one you share with others.",
+          "Keep practicing and your smile will light up the room!",
+          "Remember, confidence is your best accessory!"
+        ],
+        color: 'score-low'
+      },
+      mid: {  // 40-69
+        emojis: ['😄', '👍', '✨', '🙌'],
+        texts: [
+          "Nice smile!",
+          "Looking good!",
+          "Getting there!",
+          "Solid effort!"
+        ],
+        subs: [
+          "Your smile is warming up! Keep it going!",
+          "You've got a natural charm, let it shine more!",
+          "Almost great, just let your happiness flow!",
+          "A little more sparkle and you'll be unstoppable!"
+        ],
+        color: 'score-mid'
+      },
+      high: {  // 70-89
+        emojis: ['😁', '🔥', '⭐', '🎉'],
+        texts: [
+          "Great smile!",
+          "Wow, impressive!",
+          "Radiant energy!",
+          "You're glowing!"
+        ],
+        subs: [
+          "Your smile is contagious! Keep spreading the joy!",
+          "That's a smile that could brighten anyone's day!",
+          "You're radiating positivity all around!",
+          "What a fantastic smile! Almost perfect!"
+        ],
+        color: 'score-high'
+      },
+      perfect: {  // 90-100
+        emojis: ['🏆', '👑', '💎', '🌈'],
+        texts: [
+          "PERFECT SMILE!",
+          "ABSOLUTELY STUNNING!",
+          "SMILE CHAMPION!",
+          "PURE RADIANCE!"
+        ],
+        subs: [
+          "Your smile could light up the entire world!",
+          "That is the definition of a million-dollar smile!",
+          "You have officially won the smile game!",
+          "Legendary smile! Frame this photo immediately!"
+        ],
+        color: 'score-perfect'
+      }
+    };
+
+    function getReaction(score) {
+      let tier;
+      if (score < 40) tier = reactions.low;
+      else if (score < 70) tier = reactions.mid;
+      else if (score < 90) tier = reactions.high;
+      else tier = reactions.perfect;
+
+      const i = Math.floor(Math.random() * tier.emojis.length);
+      return {
+        emoji: tier.emojis[i],
+        text: tier.texts[i],
+        sub: tier.subs[i],
+        color: tier.color
+      };
+    }
+
+    // ========================================
+    // CONFETTI
+    // ========================================
+    const confettiCanvas = document.getElementById('confetti');
+    const ctx = confettiCanvas.getContext('2d');
+    let confettiPieces = [];
+    let confettiAnimId = null;
+
+    function resizeConfetti() {
+      confettiCanvas.width = window.innerWidth;
+      confettiCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeConfetti);
+    resizeConfetti();
+
+    function launchConfetti() {
+      confettiPieces = [];
+      const colors = ['#ff6b6b','#ffa502','#2ed573','#667eea','#764ba2','#ff6348','#ffd32a'];
+      for (let i = 0; i < 150; i++) {
+        confettiPieces.push({
+          x: Math.random() * confettiCanvas.width,
+          y: -20 - Math.random() * 200,
+          w: 6 + Math.random() * 6,
+          h: 4 + Math.random() * 4,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          vx: (Math.random() - 0.5) * 4,
+          vy: 2 + Math.random() * 4,
+          rot: Math.random() * 360,
+          rotSpeed: (Math.random() - 0.5) * 10
+        });
+      }
+      animateConfetti();
+    }
+
+    function animateConfetti() {
+      ctx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+      let active = false;
+      confettiPieces.forEach(p => {
+        if (p.y < confettiCanvas.height + 20) active = true;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.05;
+        p.rot += p.rotSpeed;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot * Math.PI / 180);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
+      });
+      if (active) {
+        confettiAnimId = requestAnimationFrame(animateConfetti);
+      } else {
+        ctx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+      }
+    }
+
+    // ========================================
+    // DOM & STATE
+    // ========================================
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const btnBrowse = document.getElementById('btnBrowse');
+    const btnCamera = document.getElementById('btnCamera');
+    const btnAnalyze = document.getElementById('btnAnalyze');
+    const btnTryAgain = document.getElementById('btnTryAgain');
+    const uploadSection = document.getElementById('uploadSection');
+    const previewSection = document.getElementById('previewSection');
+    const previewImg = document.getElementById('previewImg');
+    const analyzingSection = document.getElementById('analyzingSection');
+    const resultSection = document.getElementById('resultSection');
+    const scoreProgress = document.getElementById('scoreProgress');
+    const scoreNumber = document.getElementById('scoreNumber');
+    const scoreRing = document.getElementById('scoreRing');
+    const reactionEmoji = document.getElementById('reactionEmoji');
+    const reactionText = document.getElementById('reactionText');
+    const reactionSub = document.getElementById('reactionSub');
+
+    // Camera elements
+    const cameraSection = document.getElementById('cameraSection');
+    const cameraVideo = document.getElementById('cameraVideo');
+    const btnCapture = document.getElementById('btnCapture');
+    const btnCancelCamera = document.getElementById('btnCancelCamera');
+    const captureCanvas = document.getElementById('captureCanvas');
+
+    let currentImageData = null;
+    let cameraStream = null;
+
+    // ========================================
+    // FILE HANDLING
+    // ========================================
+    function handleFile(file) {
+      if (!file || !file.type.startsWith('image/')) return;
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        currentImageData = e.target.result;
+        previewImg.src = currentImageData;
+        previewSection.style.display = 'block';
+        uploadSection.style.display = 'none';
+        btnAnalyze.style.display = 'block';
+      };
+      reader.readAsDataURL(file);
+    }
+
+    // Drag and drop
+    dropZone.addEventListener('click', () => fileInput.click());
+
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.classList.remove('dragover');
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      const file = e.dataTransfer.files[0];
+      handleFile(file);
+    });
+
+    fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+    btnBrowse.addEventListener('click', () => fileInput.click());
+
+    // ========================================
+    // CAMERA (getUserMedia)
+    // ========================================
+    async function startCamera() {
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        cameraVideo.srcObject = cameraStream;
+        uploadSection.style.display = 'none';
+        cameraSection.style.display = 'block';
+      } catch (err) {
+        alert('Could not access camera. Please allow camera permission or use "Browse Files" instead.\n\nError: ' + err.message);
+      }
+    }
+
+    function stopCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+      }
+      cameraVideo.srcObject = null;
+      cameraSection.style.display = 'none';
+    }
+
+    btnCamera.addEventListener('click', () => startCamera());
+
+    btnCancelCamera.addEventListener('click', () => {
+      stopCamera();
+      uploadSection.style.display = 'block';
+    });
+
+    btnCapture.addEventListener('click', () => {
+      const video = cameraVideo;
+      captureCanvas.width = video.videoWidth;
+      captureCanvas.height = video.videoHeight;
+      const captureCtx = captureCanvas.getContext('2d');
+      captureCtx.drawImage(video, 0, 0);
+      currentImageData = captureCanvas.toDataURL('image/jpeg', 0.9);
+      previewImg.src = currentImageData;
+
+      stopCamera();
+      previewSection.style.display = 'block';
+      btnAnalyze.style.display = 'block';
+    });
+
+    // ========================================
+    // ANALYZE
+    // ========================================
+    btnAnalyze.addEventListener('click', async () => {
+      btnAnalyze.style.display = 'none';
+      previewSection.style.display = 'none';
+      analyzingSection.style.display = 'block';
+
+      const score = await getSmileScore(currentImageData);
+
+      analyzingSection.style.display = 'none';
+      showResult(score);
+    });
+
+    // ========================================
+    // SHOW RESULT
+    // ========================================
+    function showResult(score) {
+      const reaction = getReaction(score);
+
+      // Reset classes
+      scoreRing.className = 'score-ring ' + reaction.color;
+
+      // Animate score number
+      let current = 0;
+      const duration = 1500;
+      const start = performance.now();
+
+      function animateNumber(now) {
+        const elapsed = now - start;
+        const progress = Math.min(elapsed / duration, 1);
+        // Ease out
+        const eased = 1 - Math.pow(1 - progress, 3);
+        current = Math.round(eased * score);
+        scoreNumber.textContent = current;
+
+        if (progress < 1) {
+          requestAnimationFrame(animateNumber);
+        }
+      }
+      requestAnimationFrame(animateNumber);
+
+      // Animate ring
+      const circumference = 2 * Math.PI * 70; // r=70
+      const offset = circumference - (score / 100) * circumference;
+      scoreProgress.style.strokeDasharray = circumference;
+      scoreProgress.style.strokeDashoffset = circumference;
+      // Trigger reflow then animate
+      scoreProgress.getBoundingClientRect();
+      scoreProgress.style.strokeDashoffset = offset;
+
+      // Set reaction content
+      reactionEmoji.textContent = reaction.emoji;
+      reactionText.textContent = reaction.text;
+      reactionSub.textContent = reaction.sub;
+
+      // Show preview again (small)
+      previewSection.style.display = 'block';
+
+      resultSection.style.display = 'block';
+
+      // Confetti for high scores
+      if (score >= 90) {
+        launchConfetti();
+      }
+    }
+
+    // ========================================
+    // TRY AGAIN
+    // ========================================
+    btnTryAgain.addEventListener('click', () => {
+      currentImageData = null;
+      fileInput.value = '';
+      stopCamera();
+      previewSection.style.display = 'none';
+      resultSection.style.display = 'none';
+      analyzingSection.style.display = 'none';
+      btnAnalyze.style.display = 'none';
+      cameraSection.style.display = 'none';
+      uploadSection.style.display = 'block';
+      scoreProgress.style.strokeDashoffset = 440;
+      scoreNumber.textContent = '0';
+
+      if (confettiAnimId) {
+        cancelAnimationFrame(confettiAnimId);
+        ctx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+      }
+    });
+  </script>
+</body>
+</html>
