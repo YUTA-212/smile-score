@@ -1,0 +1,518 @@
+/**
+ * Agent Configuration Utility
+ *
+ * Resolves agent ID from (in order):
+ * 1. LETTA_AGENT_ID environment variable
+ * 2. Saved config file (~/.letta/claude-subconscious/config.json)
+ * 3. Auto-import from bundled Subconscious.af
+ *
+ * Model configuration:
+ * - After agent creation, checks if the agent's model is available
+ * - If not available, auto-selects from available models with preference order
+ * - LETTA_MODEL environment variable can override (if available on server)
+ */
+
+import * as fs from 'fs';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+import { buildLettaApiUrl } from './letta_api_url.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const CONFIG_DIR = path.join(process.env.HOME || '~', '.letta', 'claude-subconscious');
+const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
+const DEFAULT_AGENT_FILE = path.join(__dirname, '..', 'Subconscious.af');
+
+// Preferred models in order of preference for auto-selection
+const PREFERRED_MODELS = [
+  'anthropic/claude-sonnet-4-5',
+  'openai/gpt-4.1-mini',
+  'anthropic/claude-haiku-4-5',
+  'openai/gpt-5.2',
+  'google_ai/gemini-3-flash',
+  'google_ai/gemini-2.5-flash',
+];
+
+interface Config {
+  agentId?: string;
+  importedAt?: string;
+  model?: string;
+}
+
+interface LettaModel {
+  model: string;
+  name: string;
+  provider_type: string;
+  handle?: string;
+  display_name?: string;
+}
+
+interface LlmConfig {
+  model?: string;
+  handle?: string;
+  provider_name?: string;
+  model_endpoint_type?: string;
+  model_endpoint?: string;
+  provider_category?: string;
+  context_window?: number;
+  max_tokens?: number;
+  temperature?: number;
+  enable_reasoner?: boolean;
+  max_reasoning_tokens?: number;
+  [key: string]: unknown;
+}
+
+interface AgentDetails {
+  id: string;
+  name: string;
+  llm_config?: LlmConfig;
+}
+
+/**
+ * Regex for validating Letta agent ID format
+ */
+const AGENT_ID_REGEX = /^agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Validate agent ID format
+ */
+export function isValidAgentId(agentId: string): boolean {
+  return AGENT_ID_REGEX.test(agentId);
+}
+
+function getInvalidAgentIdMessage(agentId: string): string {
+  const lines = [
+    `Invalid LETTA_AGENT_ID format: "${agentId}"`,
+    '',
+    'The agent ID must be a UUID with the "agent-" prefix.',
+    'Expected format: agent-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
+    'Example: agent-a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    '',
+    'Common mistakes:',
+    '  - Using the agent\'s friendly name (e.g., "Memo") instead of the UUID',
+    '  - Missing the "agent-" prefix',
+    '',
+    'To find your agent ID:',
+    '  1. Go to https://app.letta.com',
+    '  2. Select your agent',
+    '  3. Copy the ID from the URL or agent settings',
+  ];
+  return lines.join('\n');
+}
+
+function readConfig(): Config {
+  if (fs.existsSync(CONFIG_FILE)) {
+    try {
+      return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf-8'));
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function saveConfig(config: Config): void {
+  if (!fs.existsSync(CONFIG_DIR)) {
+    fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  }
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf-8');
+}
+
+function getAgentNameFromFile(): string {
+  try {
+    const content = JSON.parse(fs.readFileSync(DEFAULT_AGENT_FILE, 'utf-8'));
+    if (content.agents && content.agents.length > 0 && content.agents[0].name) {
+      return content.agents[0].name;
+    }
+  } catch {
+    // Fall back to filename
+  }
+  return path.basename(DEFAULT_AGENT_FILE, '.af');
+}
+
+const REQUIRED_AGENT_TAGS = ['git-memory-enabled', 'origin:claude-subconscious'];
+
+async function ensureRequiredAgentTags(apiKey: string, agentId: string, log: (msg: string) => void = console.log): Promise<void> {
+  const getUrl = buildLettaApiUrl(`/agents/${agentId}`);
+  const getResponse = await fetch(getUrl, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+    },
+  });
+
+  if (!getResponse.ok) {
+    log(`Warning: Could not fetch agent tags: ${getResponse.status}`);
+    return;
+  }
+
+  const agent = await getResponse.json();
+  const existingTags = agent.tags || [];
+  const missingTags = REQUIRED_AGENT_TAGS.filter(tag => !existingTags.includes(tag));
+
+  if (missingTags.length === 0) return;
+
+  const patchUrl = buildLettaApiUrl(`/agents/${agentId}`);
+  const response = await fetch(patchUrl, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ tags: [...existingTags, ...missingTags] }),
+  });
+
+  if (!response.ok) {
+    log(`Warning: Could not update agent tags: ${response.status}`);
+  }
+}
+
+async function renameAgent(apiKey: string, agentId: string, name: string): Promise<void> {
+  const url = buildLettaApiUrl(`/agents/${agentId}`);
+
+  const response = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ name }),
+  });
+
+  if (!response.ok) {
+    console.error(`Warning: Could not rename agent: ${response.status}`);
+  }
+}
+
+async function listAvailableModels(apiKey: string): Promise<LettaModel[]> {
+  const url = buildLettaApiUrl('/models/');
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to list models: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+async function getAgentDetails(apiKey: string, agentId: string): Promise<AgentDetails> {
+  const url = buildLettaApiUrl(`/agents/${agentId}`);
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to get agent details: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+function getAgentModelHandle(agent: AgentDetails): string | null {
+  const llmConfig = agent.llm_config;
+  if (!llmConfig) return null;
+
+  if (llmConfig.handle) return llmConfig.handle;
+
+  if (llmConfig.provider_name && llmConfig.model) {
+    return `${llmConfig.provider_name}/${llmConfig.model}`;
+  }
+
+  return llmConfig.model || null;
+}
+
+function isModelAvailable(models: LettaModel[], modelHandle: string): boolean {
+  return findModel(models, modelHandle) !== null;
+}
+
+export function findModel(models: LettaModel[], modelHandle: string): LettaModel | null {
+  const normalizedHandle = modelHandle.toLowerCase();
+
+  return models.find(m => {
+    const handle = m.handle?.toLowerCase() || `${m.provider_type}/${m.model}`.toLowerCase();
+    return handle === normalizedHandle ||
+           m.model?.toLowerCase() === normalizedHandle ||
+           `${m.provider_type}/${m.name}`.toLowerCase() === normalizedHandle;
+  }) || null;
+}
+
+function selectBestModel(models: LettaModel[], preferences: string[]): string | null {
+  for (const preferred of preferences) {
+    if (isModelAvailable(models, preferred)) {
+      return preferred;
+    }
+  }
+
+  if (models.length > 0) {
+    const first = models[0];
+    return first.handle || `${first.provider_type}/${first.model}`;
+  }
+
+  return null;
+}
+
+async function ensureModelAvailable(
+  apiKey: string,
+  agentId: string,
+  log: (msg: string) => void = console.log
+): Promise<string | null> {
+  try {
+    const [models, agent] = await Promise.all([
+      listAvailableModels(apiKey),
+      getAgentDetails(apiKey, agentId),
+    ]);
+
+    const currentModel = getAgentModelHandle(agent);
+    log(`Agent's current model: ${currentModel || 'unknown'}`);
+    log(`Available models: ${models.length} found`);
+
+    const envModel = process.env.LETTA_MODEL;
+    if (envModel) {
+      if (isModelAvailable(models, envModel)) {
+        if (currentModel !== envModel) {
+          log(`Using LETTA_MODEL override: ${envModel}`);
+          await updateAgentModel(apiKey, agentId, envModel, models, agent.llm_config, log);
+          return envModel;
+        }
+        const envCW = process.env.LETTA_CONTEXT_WINDOW;
+        if (envCW && agent.llm_config?.context_window !== parseInt(envCW, 10)) {
+          log(`Updating context_window to ${envCW} (was ${agent.llm_config?.context_window})`);
+          await updateAgentModel(apiKey, agentId, envModel, models, agent.llm_config, log);
+          return envModel;
+        }
+        return null;
+      } else {
+        log(`Warning: LETTA_MODEL="${envModel}" is not available on this server`);
+        log(`Available models: ${models.map(m => m.handle || `${m.provider_type}/${m.model}`).slice(0, 10).join(', ')}${models.length > 10 ? '...' : ''}`);
+      }
+    }
+
+    if (currentModel && isModelAvailable(models, currentModel)) {
+      log(`Agent's model "${currentModel}" is available`);
+      return null;
+    }
+
+    log(`Agent's model "${currentModel}" is NOT available on this server`);
+
+    const selectedModel = selectBestModel(models, PREFERRED_MODELS);
+    if (!selectedModel) {
+      throw new Error('No models available on this server. Please configure your Letta server with at least one LLM provider.');
+    }
+
+    log(`Auto-selecting model: ${selectedModel}`);
+    console.log(`\n⚙️  Model Update Required`);
+    console.log(`    The Subconscious agent's default model (${currentModel}) is not available.`);
+    console.log(`    Auto-selecting: ${selectedModel}`);
+    console.log(`    To use a different model, set LETTA_MODEL environment variable.\n`);
+
+    await updateAgentModel(apiKey, agentId, selectedModel, models, agent.llm_config, log);
+    return selectedModel;
+
+  } catch (error) {
+    log(`Warning: Could not verify model availability: ${error}`);
+    return null;
+  }
+}
+
+export function buildLlmConfig(
+  modelHandle: string,
+  models: LettaModel[],
+  currentConfig: LlmConfig | undefined,
+): LlmConfig {
+  const slashIdx = modelHandle.indexOf('/');
+  const providerName = slashIdx > 0 ? modelHandle.substring(0, slashIdx) : undefined;
+  const modelName = slashIdx > 0 ? modelHandle.substring(slashIdx + 1) : modelHandle;
+
+  const modelInfo = findModel(models, modelHandle);
+
+  const config: LlmConfig = {
+    ...(currentConfig || {}),
+    model: modelName,
+    handle: modelHandle,
+    provider_name: providerName || modelInfo?.provider_type || currentConfig?.provider_name,
+    model_endpoint_type: modelInfo?.provider_type || currentConfig?.model_endpoint_type,
+  };
+
+  const envContextWindow = process.env.LETTA_CONTEXT_WINDOW;
+  if (envContextWindow) {
+    const parsed = parseInt(envContextWindow, 10);
+    if (!isNaN(parsed) && parsed > 0) {
+      config.context_window = parsed;
+    }
+  }
+
+  return config;
+}
+
+async function updateAgentModel(
+  apiKey: string,
+  agentId: string,
+  modelHandle: string,
+  models: LettaModel[],
+  currentConfig: LlmConfig | undefined,
+  log: (msg: string) => void = console.log
+): Promise<void> {
+  const url = buildLettaApiUrl(`/agents/${agentId}`);
+
+  log(`Updating agent model to: ${modelHandle}`);
+
+  const llmConfig = buildLlmConfig(modelHandle, models, currentConfig);
+
+  if (llmConfig.context_window && llmConfig.context_window !== currentConfig?.context_window) {
+    log(`Including context_window: ${llmConfig.context_window}`);
+  }
+
+  const response = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ llm_config: llmConfig }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Failed to update agent model: ${response.status} ${errorText}`);
+  }
+
+  log(`Agent model updated to: ${modelHandle}`);
+}
+
+async function importDefaultAgent(apiKey: string): Promise<string> {
+  const url = buildLettaApiUrl('/agents/import');
+
+  const agentFileContent = fs.readFileSync(DEFAULT_AGENT_FILE);
+
+  const originalName = getAgentNameFromFile();
+
+  const formData = new FormData();
+  const blob = new Blob([agentFileContent], { type: 'application/json' });
+  formData.append('file', blob, 'Subconscious.af');
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+    },
+    body: formData,
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Failed to import agent: ${response.status} ${errorText}`);
+  }
+
+  const result = await response.json();
+
+  if (!result.agent_ids || result.agent_ids.length === 0) {
+    throw new Error('Import succeeded but no agent ID returned');
+  }
+
+  const agentId = result.agent_ids[0];
+
+  await renameAgent(apiKey, agentId, originalName);
+
+  await ensureRequiredAgentTags(apiKey, agentId);
+
+  return agentId;
+}
+
+/**
+ * Get or create agent ID
+ */
+export async function getAgentId(apiKey: string, log: (msg: string) => void = console.log): Promise<string> {
+  let agentId: string;
+  let config = readConfig();
+
+  // 1. Check environment variable
+  const envAgentId = process.env.LETTA_AGENT_ID;
+  if (envAgentId) {
+    if (!isValidAgentId(envAgentId)) {
+      const errorMsg = getInvalidAgentIdMessage(envAgentId);
+      log(`WARNING: ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
+    log(`Using agent ID from LETTA_AGENT_ID: ${envAgentId}`);
+    agentId = envAgentId;
+  }
+  // 2. Check saved config
+  else if (config.agentId) {
+    if (!isValidAgentId(config.agentId)) {
+      log(`WARNING: Saved agent ID has invalid format: ${config.agentId}`);
+      log(`Ignoring invalid saved config and attempting to import default agent...`);
+      agentId = await importAndSaveAgent(apiKey, log);
+      config = readConfig();
+    } else {
+      log(`Using saved agent ID: ${config.agentId}`);
+      agentId = config.agentId;
+    }
+  }
+  // 3. Import default agent
+  else {
+    agentId = await importAndSaveAgent(apiKey, log);
+    config = readConfig();
+  }
+
+  // 4. Ensure required tags
+  try {
+    await ensureRequiredAgentTags(apiKey, agentId, log);
+  } catch (error) {
+    log(`Warning: Could not ensure required tags: ${error}`);
+  }
+
+  // 5. Ensure model is available
+  try {
+    const configuredModel = await ensureModelAvailable(apiKey, agentId, log);
+    if (configuredModel && config.model !== configuredModel) {
+      saveConfig({
+        ...config,
+        model: configuredModel,
+      });
+    }
+  } catch (error) {
+    log(`Warning: Could not verify model availability: ${error}`);
+  }
+
+  return agentId;
+}
+
+async function importAndSaveAgent(apiKey: string, log: (msg: string) => void): Promise<string> {
+  log('No agent configured - importing default Subconscious agent...');
+
+  if (!fs.existsSync(DEFAULT_AGENT_FILE)) {
+    throw new Error(`Default agent file not found: ${DEFAULT_AGENT_FILE}`);
+  }
+
+  const agentId = await importDefaultAgent(apiKey);
+  log(`Imported agent: ${agentId}`);
+
+  saveConfig({
+    agentId,
+    importedAt: new Date().toISOString(),
+  });
+  log(`Saved agent ID to ${CONFIG_FILE}`);
+
+  return agentId;
+}
+
+export function needsImport(): boolean {
+  if (process.env.LETTA_AGENT_ID) return false;
+  const config = readConfig();
+  return !config.agentId;
+}
+
+export function getConfigPath(): string {
+  return CONFIG_FILE;
+}
