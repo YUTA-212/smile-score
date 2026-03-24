@@ -34,6 +34,7 @@ import {
   getMode,
   getTempStateDir,
   getSdkToolsMode,
+  escapeXmlContent,
 } from './conversation_utils.js';
 import {
   readTranscript,
@@ -161,7 +162,7 @@ async function main(): Promise<void> {
 
     const transcriptEntries = newMessages.map(m => {
       const role = m.role === 'user' ? 'user' : m.role === 'assistant' ? 'claude_code' : 'system';
-      const escaped = m.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const escaped = escapeXmlContent(m.text);
       return `<message role="${role}">\n${escaped}\n</message>`;
     }).join('\n');
 
@@ -199,7 +200,13 @@ Write your response as if speaking directly to Claude Code.
       cwd: hookInput.cwd,
       sdkToolsMode,
     };
-    fs.writeFileSync(payloadFile, JSON.stringify(sdkPayload), 'utf-8');
+    try {
+      fs.writeFileSync(payloadFile, JSON.stringify(sdkPayload), 'utf-8');
+    } catch (writeErr) {
+      const msg = writeErr instanceof Error ? writeErr.message : String(writeErr);
+      log(`ERROR: Failed to write SDK payload: ${msg}`);
+      throw new Error(`Failed to write SDK payload to ${payloadFile}: ${msg}`);
+    }
     log(`Wrote SDK payload to ${payloadFile}`);
 
     const workerScript = path.join(__dirname, 'send_worker_sdk.ts');

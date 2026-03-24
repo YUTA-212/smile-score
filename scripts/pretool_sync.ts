@@ -256,7 +256,7 @@ async function main(): Promise<void> {
 
     debug(`PreToolUse for tool: ${hookInput.tool_name}`);
 
-    const state = loadSyncState(hookInput.cwd, hookInput.session_id);
+    const state = loadSyncState(hookInput.cwd, hookInput.session_id, debug);
 
     if (!state.lastBlockValues && !state.lastSeenMessageId) {
       debug('No previous state, skipping (UserPromptSubmit will handle first sync)');
@@ -301,7 +301,7 @@ async function main(): Promise<void> {
         state.lastBlockValues[block.label] = block.value;
       }
     }
-    saveSyncState(hookInput.cwd, state);
+    saveSyncState(hookInput.cwd, state, debug);
 
     let contextWithInstruction = `<letta_update>\n${additionalContext}\n</letta_update>`;
 

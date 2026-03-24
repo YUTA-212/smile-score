@@ -69,6 +69,8 @@ async function sendViaSdk(payload: SdkPayload): Promise<boolean> {
 
   const session = resumeSession(payload.conversationId, sessionOptions);
 
+  const STREAM_TIMEOUT_MS = 120_000; // 2 minutes
+
   try {
     log(`Sending message (${payload.message.length} chars)...`);
     await session.send(payload.message);
@@ -76,17 +78,29 @@ async function sendViaSdk(payload: SdkPayload): Promise<boolean> {
     let assistantResponse = '';
     let messageCount = 0;
 
-    for await (const msg of session.stream()) {
-      messageCount++;
-      if (msg.type === 'assistant' && msg.content) {
-        assistantResponse += msg.content;
-        log(`  Assistant chunk: ${msg.content.substring(0, 100)}...`);
-      } else if (msg.type === 'tool_call') {
-        log(`  Tool call: ${(msg as any).toolName}`);
-      } else if (msg.type === 'error') {
-        log(`  Error: ${(msg as any).message}`);
-      }
-    }
+    const streamWithTimeout = async () => {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error(`Stream timed out after ${STREAM_TIMEOUT_MS / 1000}s`)), STREAM_TIMEOUT_MS);
+      });
+
+      const streamPromise = (async () => {
+        for await (const msg of session.stream()) {
+          messageCount++;
+          if (msg.type === 'assistant' && msg.content) {
+            assistantResponse += msg.content;
+            log(`  Assistant chunk: ${msg.content.substring(0, 100)}...`);
+          } else if (msg.type === 'tool_call') {
+            log(`  Tool call: ${(msg as any).toolName}`);
+          } else if (msg.type === 'error') {
+            log(`  Error: ${(msg as any).message}`);
+          }
+        }
+      })();
+
+      await Promise.race([streamPromise, timeoutPromise]);
+    };
+
+    await streamWithTimeout();
 
     log(`Stream complete: ${messageCount} messages, assistant response: ${assistantResponse.length} chars`);
 
@@ -123,7 +137,10 @@ async function main(): Promise<void> {
     if (success) {
       const state = JSON.parse(fs.readFileSync(payload.stateFile, 'utf-8'));
       state.lastProcessedIndex = payload.newLastProcessedIndex;
-      fs.writeFileSync(payload.stateFile, JSON.stringify(state, null, 2));
+      // Atomic write: write to temp file then rename to avoid corruption on concurrent access
+      const tmpFile = `${payload.stateFile}.tmp.${process.pid}`;
+      fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2));
+      fs.renameSync(tmpFile, payload.stateFile);
       log(`Updated state: lastProcessedIndex=${payload.newLastProcessedIndex}`);
     }
 
